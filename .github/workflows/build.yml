@@ -3,7 +3,8 @@ name: build
 # Build release binaries for:
 #   - ubuntu-22.04 amd64      (native x86_64)
 #   - ubuntu-22.04 aarch64    (native ARM runner)
-#   - android aarch64         (cross-compiled via NDK)
+#   - android aarch64         (cross-compiled via the runner's pre-installed
+#                              NDK, with a download fallback)
 #
 # Final output: a single artifact named MLK-<version> containing all binaries
 # at the root and build logs under logs/.
@@ -123,14 +124,40 @@ jobs:
           echo "Date: $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')" >> logs/build-android-aarch64.log
           echo "" >> logs/build-android-aarch64.log
 
-      - name: Install Android NDK
+      - name: Configure Android toolchain (API 24)
         run: |
-          ANDROID_NDK_VERSION=r27c
-          echo "=== Installing Android NDK ${ANDROID_NDK_VERSION} ===" | tee -a logs/build-android-aarch64.log
-          wget -q "https://dl.google.com/android/repository/android-ndk-${ANDROID_NDK_VERSION}-linux.zip" -O /tmp/ndk.zip
-          unzip -q /tmp/ndk.zip -d "$HOME"
-          echo "ANDROID_NDK_HOME=$HOME/android-ndk-${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$HOME/android-ndk-${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          echo "=== Android toolchain ===" | tee -a logs/build-android-aarch64.log
+
+          # Prefer the NDK already installed on the GitHub runner image
+          # (no download needed); fall back to a pinned release otherwise.
+          NDK="${ANDROID_NDK_HOME:-}"
+          if [ -z "$NDK" ]; then
+            NDK="$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          if [ ! -d "$NDK" ]; then
+            ANDROID_NDK_VERSION=r27c
+            echo "=== Installing Android NDK ${ANDROID_NDK_VERSION} ===" | tee -a logs/build-android-aarch64.log
+            wget -q "https://dl.google.com/android/repository/android-ndk-${ANDROID_NDK_VERSION}-linux.zip" -O /tmp/ndk.zip
+            unzip -q /tmp/ndk.zip -d "$HOME"
+            NDK="$HOME/android-ndk-${ANDROID_NDK_VERSION}"
+          fi
+          echo "NDK: $NDK" | tee -a logs/build-android-aarch64.log
+
+          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          if [ ! -x "$CLANG" ]; then
+            echo "::error::NDK clang not found: $CLANG"
+            exit 1
+          fi
+
+          # Point cargo at the NDK linker via env vars instead of
+          # ~/.cargo/config.toml.
+          {
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CLANG"
+            echo "ANDROID_NDK_HOME=$NDK"
+            echo "ANDROID_NDK_ROOT=$NDK"
+          } >> "$GITHUB_ENV"
+          echo "Linker: $CLANG" | tee -a logs/build-android-aarch64.log
 
       - name: Compute version
         run: |
@@ -142,16 +169,6 @@ jobs:
           echo "BUILD_VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "Version: ${VERSION}" >> logs/build-android-aarch64.log
           echo "" >> logs/build-android-aarch64.log
-
-      - name: Configure Android toolchain
-        run: |
-          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-          mkdir -p ~/.cargo
-          cat >> ~/.cargo/config.toml <<EOF
-          [target.aarch64-linux-android]
-          linker = "${TOOLCHAIN}/bin/aarch64-linux-android24-clang"
-          ar = "${TOOLCHAIN}/bin/llvm-ar"
-          EOF
 
       - name: Build
         run: |
