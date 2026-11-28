@@ -274,6 +274,8 @@ jobs:
       # MLK-<version> artifact is published.
       - name: Delete intermediate artifacts
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           echo "=== Deleting tmp-* artifacts from this run ==="
