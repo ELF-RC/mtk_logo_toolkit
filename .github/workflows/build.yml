@@ -117,6 +117,10 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-linux-android
+
       - name: Prepare
         run: |
           mkdir -p logs out
