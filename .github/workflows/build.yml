@@ -4,7 +4,8 @@ name: build
 #   - ubuntu-22.04 amd64      (native x86_64)
 #   - ubuntu-22.04 aarch64    (native ARM runner)
 #   - android aarch64         (cross-compiled via the runner's pre-installed
-#                              NDK, with a download fallback)
+#                              NDK, with a download fallback; min API 21,
+#                              Android 5.0+, the floor for 64-bit ARM)
 #
 # Final output: a single artifact named MLK-<version> containing all binaries
 # at the root and build logs under logs/.
@@ -128,7 +129,7 @@ jobs:
           echo "Date: $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')" >> logs/build-android-aarch64.log
           echo "" >> logs/build-android-aarch64.log
 
-      - name: Configure Android toolchain (API 24)
+      - name: Configure Android toolchain (API 21)
         run: |
           set -euo pipefail
           echo "=== Android toolchain ===" | tee -a logs/build-android-aarch64.log
@@ -148,7 +149,9 @@ jobs:
           fi
           echo "NDK: $NDK" | tee -a logs/build-android-aarch64.log
 
-          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          # API 21 (Android 5.0) is the lowest arm64 can go; link against it
+          # so the binary runs on as many old devices as possible.
+          CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
           if [ ! -x "$CLANG" ]; then
             echo "::error::NDK clang not found: $CLANG"
             exit 1
@@ -188,6 +191,10 @@ jobs:
             echo "" >> logs/build-android-aarch64.log
             echo "=== Binary info ===" >> logs/build-android-aarch64.log
             file "out/MLK-android-aarch64-${BUILD_VERSION}" >> logs/build-android-aarch64.log 2>&1
+            echo "" >> logs/build-android-aarch64.log
+            echo "=== Min SDK version ===" >> logs/build-android-aarch64.log
+            LLVM_READELF="$(dirname "${CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER}")/llvm-readelf"
+            "$LLVM_READELF" -n "out/MLK-android-aarch64-${BUILD_VERSION}" 2>/dev/null | grep -i 'android_api' >> logs/build-android-aarch64.log || true
           fi
           exit 0
 
