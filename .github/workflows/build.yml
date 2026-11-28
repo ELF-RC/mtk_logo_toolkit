@@ -8,8 +8,8 @@ name: build
 #                              Android 5.0+, the floor for 64-bit ARM)
 #
 # Final output: a single artifact named MLK-<version> containing all binaries
-# at the root and build logs under logs/.
-# Intermediate build artifacts are deleted after collection.
+# at the root and build logs under logs/; kept for 1 day.
+# Intermediate tmp-* artifacts are deleted as soon as it is published.
 
 on:
   push:
@@ -222,6 +222,9 @@ jobs:
     needs: [build-linux, build-android]
     if: always()
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: write
 
     steps:
       - name: Compute version
@@ -265,3 +268,23 @@ jobs:
           name: MLK-${{ env.BUILD_VERSION }}
           path: stage/
           if-no-files-found: error
+          retention-days: 1
+
+      # Clean up the tmp-* parts of this run as soon as the final
+      # MLK-<version> artifact is published.
+      - name: Delete intermediate artifacts
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
+        run: |
+          set -euo pipefail
+          echo "=== Deleting tmp-* artifacts from this run ==="
+          ids="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -q ".artifacts[] | select(.name | startswith(\"tmp-\")) | select((.workflow_run.id | tostring) == \"${GITHUB_RUN_ID}\") | .id")"
+          if [ -z "$ids" ]; then
+            echo "  (no intermediate artifacts found)"
+            exit 0
+          fi
+          for id in $ids; do
+            echo "  - deleting artifact id ${id}"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/${id}" >/dev/null
+            echo "    done"
+          done
